@@ -151,6 +151,10 @@ activemq-data/
 .env
 .envrc
 .venv
+<<<<<<< HEAD
+=======
+# env/
+>>>>>>> 050a21f0cdea503cfd844d978d4611b752ccd6ae
 venv/
 env.bak/
 venv.bak/
