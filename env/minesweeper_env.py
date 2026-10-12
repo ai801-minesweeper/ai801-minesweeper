@@ -2,7 +2,8 @@
 Shared Minesweeper environment.
 
 Both Approach A (heuristic/CSP) and Approach B (DQN+CNN) consume this
-class.
+class. The interface is the contract — if it needs to change, flag it
+to the team before editing, since both agents build against it.
 
 Observation format: an (R, C) numpy array where:
     -1  = unopened
@@ -27,19 +28,15 @@ class MinesweeperEnv:
         self.num_mines = config["mines"]
         self.rng = np.random.default_rng(seed)
 
-        self._mine_layout = None   # (R, C) bool array, True = mine. None until first click.
-        self._adjacency = None     # (R, C) int array, mine count per cell. Built alongside mines.
-        self._revealed = None      # (R, C) bool array, True = cell has been opened
-        self._flagged = None      # (R, C) bool array, True = cell is flagged
+        self._mine_layout = None
+        self._adjacency = None
+        self._revealed = None
+        self._flagged = None
         self.done = False
         self.won = False
         self._first_click_done = False
 
     def reset(self) -> np.ndarray:
-        """
-        Start a new episode. Mines are NOT placed yet — that happens on
-        the first call to step(), once we know which cell to protect.
-        """
         self._mine_layout = None
         self._adjacency = None
         self._revealed = np.zeros((self.rows, self.cols), dtype=bool)
@@ -50,12 +47,6 @@ class MinesweeperEnv:
         return self.get_observation()
 
     def _place_mines(self, safe_row: int, safe_col: int) -> None:
-        """
-        Place mines randomly, excluding safe_row/safe_col AND all of its
-        neighbors (the classic "safe first click" rule, guarantees an
-        opening flood-fill rather than a single revealed digit).
-        Called internally on the first step(), never directly.
-        """
         safe_cells = set()
         for dr in (-1, 0, 1):
             for dc in (-1, 0, 1):
@@ -70,9 +61,6 @@ class MinesweeperEnv:
             if (r, c) not in safe_cells
         ]
 
-        # Guard: if the board is so small num_mines can't fit outside
-        # the safe zone, this will raise — worth knowing immediately
-        # during testing rather than silently placing fewer mines.
         if self.num_mines > len(all_cells):
             raise ValueError(
                 f"Cannot place {self.num_mines} mines: only "
@@ -89,7 +77,6 @@ class MinesweeperEnv:
         self._adjacency = self._compute_adjacency()
 
     def _compute_adjacency(self) -> np.ndarray:
-        """Count adjacent mines for every cell, vectorized via padding + shifts."""
         padded = np.zeros((self.rows + 2, self.cols + 2), dtype=int)
         padded[1:-1, 1:-1] = self._mine_layout.astype(int)
 
@@ -102,10 +89,6 @@ class MinesweeperEnv:
         return counts
 
     def get_observation(self) -> np.ndarray:
-        """
-        Player-visible board: -1 unopened, -2 flagged, 0-8 revealed count.
-        Safe to call even before mines are placed (everything shows -1).
-        """
         obs = np.full((self.rows, self.cols), -1, dtype=int)
         obs[self._flagged] = -2
         if self._adjacency is not None:
@@ -158,6 +141,9 @@ class MinesweeperEnv:
                               f"{self.rows}x{self.cols} board.")
 
         if self._flagged[row, col]:
+            # Clicking a flagged cell is a no-op rather than an error —
+            # agents should check get_action_mask(), but this keeps
+            # step() safe if they don't.
             return self.get_observation(), 0.0, False, {"outcome": "in_progress"}
 
         if not self._first_click_done:
@@ -187,10 +173,67 @@ class MinesweeperEnv:
         return ~self._revealed & ~self._flagged
 
     def to_cnn_input(self, observation: np.ndarray) -> np.ndarray:
-        raise NotImplementedError
+        """
+        Convert the raw observation into a multi-channel tensor for the
+        DQN/CNN (Approach B): shape (3, R, C), float32.
+
+        Channel 0 — revealed count, normalized to [0, 1] (0-8 -> /8).
+                    0 everywhere else (unopened or flagged).
+        Channel 1 — unopened mask (1.0 where unopened, else 0.0).
+        Channel 2 — flagged mask (1.0 where flagged, else 0.0).
+
+        One-hot-by-channel rather than feeding raw -2/-1/0-8 values
+        directly, since a CNN would otherwise treat -2 as "very
+        negative" rather than as a distinct categorical state — these
+        are category labels, not an ordered quantity.
+
+        SKETCH — talk to Guillermo before finalizing. Alternatives he
+        might prefer: a single normalized channel instead of three,
+        a different count scale, or padding to a fixed max board size
+        so one network handles all three presets.
+        """
+        revealed_count = np.where(observation >= 0, observation, 0) / 8.0
+        unopened_mask = (observation == -1).astype(np.float32)
+        flagged_mask = (observation == -2).astype(np.float32)
+        return np.stack([revealed_count, unopened_mask, flagged_mask]).astype(np.float32)
 
     def to_logic_input(self, observation: np.ndarray) -> dict:
-        raise NotImplementedError
+        """
+        Convert the raw observation into constraint form for Approach A
+        (heuristic/CSP): a dict mapping each revealed numbered cell to
+        its still-unopened neighbors —
+
+            {(row, col): {"count": int, "unopened_neighbors": [(r, c), ...]}}
+
+        Only revealed cells with count > 0 AND at least one unopened
+        neighbor are included — fully-satisfied or interior cells add
+        no information to a solver and are left out.
+
+        SKETCH — talk to Shrushti before finalizing. She may want
+        flagged neighbors factored into "count" already (i.e. count
+        of REMAINING unflagged mines among neighbors, not raw count),
+        or a different structure entirely depending on her solver design.
+        """
+        constraints = {}
+        for r in range(self.rows):
+            for c in range(self.cols):
+                if observation[r, c] <= 0:
+                    continue  # unopened, flagged, or a revealed 0 (no info)
+                unopened_neighbors = []
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if dr == 0 and dc == 0:
+                            continue
+                        nr, nc = r + dr, c + dc
+                        if 0 <= nr < self.rows and 0 <= nc < self.cols:
+                            if observation[nr, nc] == -1:
+                                unopened_neighbors.append((nr, nc))
+                if unopened_neighbors:
+                    constraints[(r, c)] = {
+                        "count": int(observation[r, c]),
+                        "unopened_neighbors": unopened_neighbors,
+                    }
+        return constraints
 
     def render(self) -> None:
         raise NotImplementedError
