@@ -112,11 +112,79 @@ class MinesweeperEnv:
             obs[self._revealed] = self._adjacency[self._revealed]
         return obs
 
+    def _flood_fill(self, row: int, col: int) -> None:
+        """
+        Reveal (row, col), and if it has zero adjacent mines, recursively
+        reveal all its neighbors too (cascading outward until hitting
+        cells with a nonzero count, which act as the "border").
+        Uses an explicit stack rather than recursion to avoid Python's
+        recursion limit on large empty regions (matters most on expert).
+        """
+        stack = [(row, col)]
+        while stack:
+            r, c = stack.pop()
+            if self._revealed[r, c] or self._flagged[r, c]:
+                continue
+            self._revealed[r, c] = True
+            if self._adjacency[r, c] == 0:
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if dr == 0 and dc == 0:
+                            continue
+                        nr, nc = r + dr, c + dc
+                        if 0 <= nr < self.rows and 0 <= nc < self.cols:
+                            if not self._revealed[nr, nc] and not self._flagged[nr, nc]:
+                                stack.append((nr, nc))
+
     def step(self, action: tuple[int, int]):
-        raise NotImplementedError  # next chunk
+        """
+        Reveal the cell at `action` = (row, col).
+
+        Reward:
+            +100  clearing all non-mine cells (win)
+            -100  detonating a mine (loss)
+            +1.0 * number of newly-revealed cells otherwise (rewards
+                  flood-fill cascades more than single safe clicks)
+
+        Returns (observation, reward, done, info). info["outcome"] is
+        "win", "loss", or "in_progress".
+        """
+        if self.done:
+            raise RuntimeError("step() called after episode ended; call reset() first.")
+
+        row, col = action
+        if not (0 <= row < self.rows and 0 <= col < self.cols):
+            raise ValueError(f"Action {action} is out of bounds for a "
+                              f"{self.rows}x{self.cols} board.")
+
+        if self._flagged[row, col]:
+            return self.get_observation(), 0.0, False, {"outcome": "in_progress"}
+
+        if not self._first_click_done:
+            self._place_mines(row, col)
+            self._first_click_done = True
+
+        if self._mine_layout[row, col]:
+            self._revealed[row, col] = True
+            self.done = True
+            self.won = False
+            return self.get_observation(), -100.0, True, {"outcome": "loss"}
+
+        revealed_before = self._revealed.sum()
+        self._flood_fill(row, col)
+        newly_revealed = self._revealed.sum() - revealed_before
+
+        total_safe_cells = self.rows * self.cols - self.num_mines
+        if self._revealed.sum() == total_safe_cells:
+            self.done = True
+            self.won = True
+            return self.get_observation(), 100.0, True, {"outcome": "win"}
+
+        return self.get_observation(), float(newly_revealed), False, {"outcome": "in_progress"}
 
     def get_action_mask(self) -> np.ndarray:
-        raise NotImplementedError  # next chunk
+        """True = legal action (not yet revealed, not flagged)."""
+        return ~self._revealed & ~self._flagged
 
     def to_cnn_input(self, observation: np.ndarray) -> np.ndarray:
         raise NotImplementedError
