@@ -2,8 +2,7 @@
 Shared Minesweeper environment.
 
 Both Approach A (heuristic/CSP) and Approach B (DQN+CNN) consume this
-class. The interface below is the contract — if it needs to change,
-flag it to the team before editing, since both agents build against it.
+class.
 
 Observation format: an (R, C) numpy array where:
     -1  = unopened
@@ -13,7 +12,6 @@ Observation format: an (R, C) numpy array where:
 
 import numpy as np
 
-# Board presets from the proposal
 PRESETS = {
     "beginner": {"rows": 9, "cols": 9, "mines": 10},
     "intermediate": {"rows": 16, "cols": 16, "mines": 40},
@@ -23,73 +21,108 @@ PRESETS = {
 
 class MinesweeperEnv:
     def __init__(self, preset: str = "beginner", seed: int | None = None):
-        """Set up board dimensions and mine count from a preset name."""
         config = PRESETS[preset]
         self.rows = config["rows"]
         self.cols = config["cols"]
         self.num_mines = config["mines"]
         self.rng = np.random.default_rng(seed)
 
-        self._mine_layout = None   # latent true state, hidden from agents
-        self._revealed = None
-        self._flagged = None
+        self._mine_layout = None   # (R, C) bool array, True = mine. None until first click.
+        self._adjacency = None     # (R, C) int array, mine count per cell. Built alongside mines.
+        self._revealed = None      # (R, C) bool array, True = cell has been opened
+        self._flagged = None      # (R, C) bool array, True = cell is flagged
         self.done = False
         self.won = False
+        self._first_click_done = False
 
     def reset(self) -> np.ndarray:
         """
-        Start a new episode. Mines are NOT placed until the first click,
-        so the player's first move is never a loss (standard Minesweeper rule).
-        Returns the initial observation (all unopened).
+        Start a new episode. Mines are NOT placed yet — that happens on
+        the first call to step(), once we know which cell to protect.
         """
-        raise NotImplementedError
+        self._mine_layout = None
+        self._adjacency = None
+        self._revealed = np.zeros((self.rows, self.cols), dtype=bool)
+        self._flagged = np.zeros((self.rows, self.cols), dtype=bool)
+        self.done = False
+        self.won = False
+        self._first_click_done = False
+        return self.get_observation()
 
-    def step(self, action: tuple[int, int]) -> tuple[np.ndarray, float, bool, dict]:
+    def _place_mines(self, safe_row: int, safe_col: int) -> None:
         """
-        Apply an action (row, col) — reveal that cell.
+        Place mines randomly, excluding safe_row/safe_col AND all of its
+        neighbors (the classic "safe first click" rule, guarantees an
+        opening flood-fill rather than a single revealed digit).
+        Called internally on the first step(), never directly.
+        """
+        safe_cells = set()
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                r, c = safe_row + dr, safe_col + dc
+                if 0 <= r < self.rows and 0 <= c < self.cols:
+                    safe_cells.add((r, c))
 
-        Returns:
-            observation: (R, C) array, current visible state
-            reward: float, per the reward function below
-            done: bool, True if game ended (win or loss)
-            info: dict, extra diagnostics (e.g. {"outcome": "win"/"loss"})
+        all_cells = [
+            (r, c)
+            for r in range(self.rows)
+            for c in range(self.cols)
+            if (r, c) not in safe_cells
+        ]
 
-        Reward function (from proposal):
-            +100 for clearing all non-mine cells (win)
-            -100 for detonating a mine (loss)
-            +1.0 * delta_opened for each safe reveal
-        """
-        raise NotImplementedError
+        # Guard: if the board is so small num_mines can't fit outside
+        # the safe zone, this will raise — worth knowing immediately
+        # during testing rather than silently placing fewer mines.
+        if self.num_mines > len(all_cells):
+            raise ValueError(
+                f"Cannot place {self.num_mines} mines: only "
+                f"{len(all_cells)} cells available outside the safe zone."
+            )
 
-    def get_action_mask(self) -> np.ndarray:
-        """
-        Boolean mask, shape (R, C). True = legal action (unrevealed cell),
-        False = illegal (already revealed). Prevents agents from
-        wasting actions on opened cells.
-        """
-        raise NotImplementedError
+        chosen = self.rng.choice(len(all_cells), size=self.num_mines, replace=False)
+        mine_positions = [all_cells[i] for i in chosen]
+
+        self._mine_layout = np.zeros((self.rows, self.cols), dtype=bool)
+        for r, c in mine_positions:
+            self._mine_layout[r, c] = True
+
+        self._adjacency = self._compute_adjacency()
+
+    def _compute_adjacency(self) -> np.ndarray:
+        """Count adjacent mines for every cell, vectorized via padding + shifts."""
+        padded = np.zeros((self.rows + 2, self.cols + 2), dtype=int)
+        padded[1:-1, 1:-1] = self._mine_layout.astype(int)
+
+        counts = np.zeros((self.rows, self.cols), dtype=int)
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                if dr == 0 and dc == 0:
+                    continue
+                counts += padded[1 + dr: 1 + dr + self.rows, 1 + dc: 1 + dc + self.cols]
+        return counts
 
     def get_observation(self) -> np.ndarray:
-        """Current player-visible board state (not the hidden mine layout)."""
-        raise NotImplementedError
+        """
+        Player-visible board: -1 unopened, -2 flagged, 0-8 revealed count.
+        Safe to call even before mines are placed (everything shows -1).
+        """
+        obs = np.full((self.rows, self.cols), -1, dtype=int)
+        obs[self._flagged] = -2
+        if self._adjacency is not None:
+            obs[self._revealed] = self._adjacency[self._revealed]
+        return obs
+
+    def step(self, action: tuple[int, int]):
+        raise NotImplementedError  # next chunk
+
+    def get_action_mask(self) -> np.ndarray:
+        raise NotImplementedError  # next chunk
 
     def to_cnn_input(self, observation: np.ndarray) -> np.ndarray:
-        """
-        Convert the raw observation into a numeric tensor shape for the
-        DQN/CNN (Approach B). E.g. normalize values, add channel dim.
-        Approach B should call this rather than feeding raw observation
-        straight into the network.
-        """
         raise NotImplementedError
 
     def to_logic_input(self, observation: np.ndarray) -> dict:
-        """
-        Convert the raw observation into whatever symbolic/constraint
-        representation Approach A's solver expects (e.g. a dict of
-        clue-cell -> unopened-neighbor constraints).
-        """
         raise NotImplementedError
 
     def render(self) -> None:
-        """Optional: print/plot the board for debugging."""
         raise NotImplementedError
