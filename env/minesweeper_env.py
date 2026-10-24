@@ -236,4 +236,27 @@ class MinesweeperEnv:
         return constraints
 
     def render(self) -> None:
-        raise NotImplementedError
+        """
+        Print a simple text view of the board. Unopened cells show '.',
+        flagged cells show 'F', revealed cells show their count (blank
+        for 0), and mines are only shown if the game has already ended
+        in a loss (so this doesn't leak mine locations mid-game).
+        """
+        obs = self.get_observation()
+        show_mines = self.done and not self.won
+        lines = []
+        for r in range(self.rows):
+            row_chars = []
+            for c in range(self.cols):
+                if show_mines and self._mine_layout[r, c]:
+                    row_chars.append("*")
+                elif obs[r, c] == -1:
+                    row_chars.append(".")
+                elif obs[r, c] == -2:
+                    row_chars.append("F")
+                elif obs[r, c] == 0:
+                    row_chars.append(" ")
+                else:
+                    row_chars.append(str(obs[r, c]))
+            lines.append(" ".join(row_chars))
+        print("\n".join(lines))
