@@ -1,3 +1,5 @@
+import csv
+import os
 from collections import deque
 import numpy as np
 import torch
@@ -25,7 +27,8 @@ def train(
     guess_penalty: float = 4.5,
     log_every: int = 500,
     diagnostic_every: int = 5000,
-    checkpoint_path: str = "approach_b_dqn/beginner_model.pt"
+    checkpoint_path: str = "approach_b_dqn/beginner_model.pt",
+    csv_log_path: str = "approach_b_dqn/training_metrics.csv"
 ):
     env = MinesweeperEnv(preset=preset)
     obs = env.reset()
@@ -37,55 +40,103 @@ def train(
     recent_wins = deque(maxlen=log_every)
     recent_losses = deque(maxlen=log_every)
     total_moves = 0
+    cumulative_wins = 0
 
-    for ep in range(1, num_episodes + 1):
-        obs = env.reset()
-        epsilon = max(eps_end, eps_start - (ep / max(1, epsilon_decay_episodes)) * (eps_start - eps_end))
-        done = False
-        first_move = True
+    if csv_log_path:
+        os.makedirs(os.path.dirname(csv_log_path) or ".", exist_ok=True)
+        csv_file = open(csv_log_path, mode="w", newline="", encoding="utf-8")
+        csv_writer = csv.writer(csv_file)
+        csv_writer.writerow([
+            "episode",
+            "epsilon",
+            "won",
+            "rolling_win_rate_pct",
+            "cumulative_win_rate_pct",
+            "episode_moves",
+            "episode_reward",
+            "episode_avg_loss"
+        ])
+    else:
+        csv_file = None
+        csv_writer = None
 
-        while not done:
-            cnn_state = env.to_cnn_input(obs)
-            mask = env.get_action_mask()
+    try:
+        for ep in range(1, num_episodes + 1):
+            obs = env.reset()
+            epsilon = max(eps_end, eps_start - (ep / max(1, epsilon_decay_episodes)) * (eps_start - eps_end))
+            done = False
+            first_move = True
+            ep_moves = 0
+            ep_reward = 0.0
+            ep_losses = []
 
-            if first_move:
-                r, c = rows // 2, cols // 2
-                first_move = False
-            else:
-                r, c = agent.select_action(cnn_state, mask, epsilon)
+            while not done:
+                cnn_state = env.to_cnn_input(obs)
+                mask = env.get_action_mask()
 
-            blind_guess = (not first_move) and is_isolated_guess(obs, r, c)
-            next_obs, reward, done, info = env.step((r, c))
+                if first_move:
+                    r, c = rows // 2, cols // 2
+                    first_move = False
+                else:
+                    r, c = agent.select_action(cnn_state, mask, epsilon)
 
-            if blind_guess and not done:
-                reward -= guess_penalty
+                blind_guess = (not first_move) and is_isolated_guess(obs, r, c)
+                next_obs, reward, done, info = env.step((r, c))
 
-            next_cnn = env.to_cnn_input(next_obs)
-            next_mask = env.get_action_mask()
+                if blind_guess and not done:
+                    reward -= guess_penalty
 
-            flat_action = r * cols + c
-            agent.memory.push(cnn_state, flat_action, reward, next_cnn, done, next_mask)
-            loss_val = agent.train_step()
-            if loss_val is not None:
-                recent_losses.append(loss_val)
+                next_cnn = env.to_cnn_input(next_obs)
+                next_mask = env.get_action_mask()
 
-            obs = next_obs
-            total_moves += 1
+                flat_action = r * cols + c
+                agent.memory.push(cnn_state, flat_action, reward, next_cnn, done, next_mask)
+                loss_val = agent.train_step()
+                if loss_val is not None:
+                    recent_losses.append(loss_val)
+                    ep_losses.append(loss_val)
 
-        won = 1 if info.get("outcome") == "win" else 0
-        recent_wins.append(won)
+                obs = next_obs
+                total_moves += 1
+                ep_moves += 1
+                ep_reward += reward
 
-        if ep % log_every == 0:
-            win_rate = (sum(recent_wins) / len(recent_wins)) * 100.0
-            avg_loss = np.mean(recent_losses) if recent_losses else 0.0
-            avg_moves = total_moves / ep
-            print(
-                f"Episode {ep:6d} | epsilon {epsilon:.3f} | "
-                f"win rate (last {log_every}): {win_rate:4.1f}% | "
-                f"avg loss: {avg_loss:7.3f} | total moves: {total_moves:,} | "
-                f"avg moves/ep: {avg_moves:.1f}"
-            )
+            won = 1 if info.get("outcome") == "win" else 0
+            recent_wins.append(won)
+            cumulative_wins += won
+
+            rolling_win_rate = (sum(recent_wins) / len(recent_wins)) * 100.0
+            cum_win_rate = (cumulative_wins / ep) * 100.0
+            ep_avg_loss = float(np.mean(ep_losses)) if ep_losses else 0.0
+
+            if csv_writer is not None:
+                csv_writer.writerow([
+                    ep,
+                    round(epsilon, 4),
+                    won,
+                    round(rolling_win_rate, 2),
+                    round(cum_win_rate, 2),
+                    ep_moves,
+                    round(ep_reward, 2),
+                    round(ep_avg_loss, 4)
+                ])
+
+            if ep % log_every == 0:
+                if csv_file is not None:
+                    csv_file.flush()
+                avg_loss = np.mean(recent_losses) if recent_losses else 0.0
+                avg_moves = total_moves / ep
+                print(
+                    f"Episode {ep:6d} | epsilon {epsilon:.3f} | "
+                    f"win rate (last {log_every}): {rolling_win_rate:4.1f}% | "
+                    f"avg loss: {avg_loss:7.3f} | total moves: {total_moves:,} | "
+                    f"avg moves/ep: {avg_moves:.1f}"
+                )
+    finally:
+        if csv_file is not None:
+            csv_file.close()
 
     if checkpoint_path:
+        os.makedirs(os.path.dirname(checkpoint_path) or ".", exist_ok=True)
         torch.save(agent.policy_net.state_dict(), checkpoint_path)
     return agent
