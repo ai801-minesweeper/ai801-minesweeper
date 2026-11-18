@@ -7,6 +7,7 @@ import torch
 from env.minesweeper_env import MinesweeperEnv
 from approach_b_dqn.agent import DoubleDQNAgent
 
+
 def is_isolated_guess(obs: np.ndarray, r: int, c: int) -> bool:
     rows, cols = obs.shape
     for dr in (-1, 0, 1):
@@ -17,6 +18,7 @@ def is_isolated_guess(obs: np.ndarray, r: int, c: int) -> bool:
             if 0 <= nr < rows and 0 <= nc < cols and obs[nr, nc] >= 0:
                 return False
     return True
+
 
 def train(
     preset: str = "beginner",
@@ -52,7 +54,8 @@ def train(
             "cumulative_win_rate_pct",
             "episode_moves",
             "episode_reward",
-            "episode_avg_loss"])
+            "episode_avg_loss"
+        ])
     else:
         csv_file = None
         csv_writer = None
@@ -137,7 +140,7 @@ def train(
                 )
     finally:
         if csv_file is not None:
-          csv_file.close()
+            csv_file.close()
 
     if checkpoint_path:
         os.makedirs(os.path.dirname(checkpoint_path) or ".", exist_ok=True)
