@@ -1,0 +1,7 @@
+agent,preset,trials,wins,win_rate_pct,ci95_pct,avg_moves,avg_loss_survival_moves,deterministic_move_pct,avg_game_ms,avg_move_ms
+Random_Baseline,beginner,500,0,0.0,0.0,4.03,4.03,0.0,0.28,0.0695
+Approach_B1_Initial_DDQN,beginner,500,371,74.2,3.84,13.58,8.61,0.0,11.036,0.8127
+Approach_B2_Optimized_DDQN,beginner,500,338,67.6,4.1,14.59,10.59,0.0,12.882,0.8827
+Approach_A_Heuristic_CSP,beginner,500,457,91.4,2.46,16.83,14.44,98.53,13.4,0.796
+Approach_A_Heuristic_CSP,intermediate,200,167,83.5,5.14,76.35,66.76,99.37,830.313,10.8751
+Approach_A_Heuristic_CSP,expert,100,35,35.0,9.35,169.13,153.55,98.39,11715.907,69.2716
