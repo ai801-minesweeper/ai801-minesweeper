@@ -15,9 +15,9 @@ from approach_a_heuristic import logic_solver, probability_solver
 from approach_b_dqn.agent import DoubleDQNAgent
 
 
-def get_approach_a_analysis(env: MinesweeperEnv):
+def get_approach_a_analysis(env: MinesweeperEnv, obs: np.ndarray):
     """Runs Shawn's logic_solver and probability_solver on the current board."""
-    logic_input = env.to_logic_input()
+    logic_input = env.to_logic_input(obs)
     mask = env.get_action_mask()
 
     safe_cells, mine_cells = logic_solver.solve(logic_input)
@@ -58,7 +58,7 @@ def sample_midgame_board(env: MinesweeperEnv):
             if step == 0:
                 r, c = env.rows // 2, env.cols // 2
             else:
-                _, (r, c), _ = get_approach_a_analysis(env)
+                _, (r, c), _ = get_approach_a_analysis(env, obs)
             obs, _, done, _ = env.step((r, c))
             if done:
                 break
@@ -89,7 +89,7 @@ def draw_board_panel(ax, obs: np.ndarray, next_rc, title: str):
 def plot_approach_a_heatmap():
     env = MinesweeperEnv(preset="beginner")
     obs = sample_midgame_board(env)
-    prob_grid, (best_r, best_c), mode = get_approach_a_analysis(env)
+    prob_grid, (best_r, best_c), mode = get_approach_a_analysis(env, obs)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 5))
 
