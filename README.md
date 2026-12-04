@@ -1,51 +1,90 @@
-1.	Project title: 
-Benchmarking Heuristic and Reinforcement Learning Approaches in Minesweeper
-2.	Team members (full names and emails)
-Shrushti Mardikar  shrushti.mardikar@psu.edu
-Shawn Fisher  sff5464@psu.edu
-Guillermo Valencia Cantu gzv5071@psu.edu
-3.	Project contact person (full name)
-Guillermo Valencia Cantu
+# Benchmarking Heuristic and Reinforcement Learning Approaches in Minesweeper
 
-4.	Short description: AI problem (Game related) and expected results
-4.1 AI Problem Overview:
-This project investigates autonomous decision-making in partially observable, mathematically hard grid games by contrasting logical deduction with deep reinforcement learning in the game of Minesweeper. Verifying whether a partially uncovered board configuration is mathematically consistent was proven to be NP-complete (Kaye, 2000).
-Gameplay follows two operational approaches:
-1.	Deterministic Deduction: Using local numeric clues to identify provably safe cells (P(Mine) = 0) or confirmed mines (P(Mine) = 1)
+AI 801 · Foundations of Artificial Intelligence · Fall 2026
 
-2.	Probabilistic Risk Minimization: 50/50 guesses or unconstraind frontiers where deductive logic fails and an agent must select the action that minimizes marginal failure probability.
-To benchmark these challenges, we will design and deploy two contrasting architectures within an identical simulation environment:
-•	Approach A  (Heuristic & Probabilistic Engine): A propositional logic knowledge base performing iterative subset-difference resolution, paired with a Constraint Satisfaction Problem (CSP) / marginal probability estimator that resolves deadlocks by computing survival likelihoods.
-•	Approach B (Deep Reinforcement Learning):  A Deep Q-Network (DQN) featuring a spatial Convolutional Neural Network (CNN) to evaluate board configurations directly from experience.
-We will run 1,000 trials per preset (beginner 9x9 grid, intermediate 16x16 and expert 16x30 ).
+How well can an agent learn to play Minesweeper from rewards, and how does it compare with a solver that starts with the rules? We evaluated a logic and constraint solver and two Double DQN agents in a shared Python simulator. We also tested whether giving the logic solver the board’s remaining mine count helps it make better guesses.
 
-4.2 Expected Results
+## Approaches
 
-•	Win rates across board sizes: We will evaluate the performance of both agents and measure their success rates on beginner (9 x 9), intermediate (16 x 16) and expert (16 x 30). Performance of both is expected to drop as boards get larger. 
+- **Shared simulator.** Places mines outside the first clicked cell and its neighbors, reveals connected empty areas, and provides an action mask for legal clicks.
+- **Approach A · Logic and constraint solving.** Uses single-clue rules and subset-difference deduction to find safe cells and mines. When deduction stalls, it estimates mine risk by counting layouts within groups of connected clues.
+- **Approach A extension · Board-wide mine count.** Builds on the same deduction rules. It counts layouts consistent with both the visible clues and the remaining mine total, then compares the risk of unopened cells across the board.
+- **Approach B · Double DQN.** Two convolutional agents learn to choose clicks from experience and rewards. The configurations differ in reward shaping, input representation, and discounting.
 
-•	Sample Efficiency vs. Prior Knowledge:  The Heuristic engine requires zero training episodes to achieve peak performance because rules are explicitly coded. On the other hand, DRL agent will require tens of thousands of environment interactions just to infer basic adjacency relations.
+## Results
 
-5.	AI project topic: (Type of Game design: Initial State, State spaces, Action space, Transition model, reward. Single agent/multi-agent etc.)
-Our project will cover topics such as:
-•	Knowledge-Based systems and propositional logic
-•	Constraint Satisfaction Problems
-•	Uncertainty handling & Bayesian inference
-•	Deep reinforcement learning (DRL)
-Game Design:
-Initial State: An R x C grid initialized entirely to Unopened. Exactly M hidden mines are placed uniformly at random.
-State Space vs Observable Space:  
-1.	Latent True State: The game is partially observable; the full state exists ‘under the hood’ but it is hidden from the player.
-2.	Observable Space: Represents the information displayed on the player’s screen at any given turn t. (Tiles marked with a flag, tiles unopened, tiles opened and displays its numeric clue from 0 to 8)
-3.	Action Space: To prevent invalid clicks on already opened tiles we will apply a dynamic Boolean action mask.  Mask = 1 if tile is unrevealed and 0 otherwise.
-4.	Transition Model: Transitions are deterministic given the underlying mine layout. Terminal Loss if the agent triggers a mine, Clue Reveal or when the total count of revealed cells reaches (R x C) – M the game transitions to terminal Win.
-5.	Reward Function:  +100 if all non-mine cells are cleared. – 100 if mine is detonated, +1.0 x ∆opened for safe reveals.
-6.	Agent Multiplicity: Single agent operating in a stochastic, partially observable single-player environment.
+### Original team benchmark
 
+| Agent | Board | Games | Win rate | Mean time per game |
+| --- | --- | ---: | ---: | ---: |
+| Random legal clicks | Beginner (9 × 9) | 500 | 0.0% | 0.28 ms |
+| Double DQN v1 | Beginner (9 × 9) | 500 | 74.2% | 11.04 ms |
+| Double DQN v2 | Beginner (9 × 9) | 500 | 67.6% | 12.88 ms |
+| Logic and constraint solver | Beginner (9 × 9) | 500 | 91.4% | 13.40 ms |
+| Logic and constraint solver | Intermediate (16 × 16) | 200 | 83.5% | 830.31 ms |
+| Logic and constraint solver | Expert (16 × 30) | 100 | 35.0% | 11.72 s |
 
-6.	Tasks, schedule of tasks, milestones, matrix of task/ responsibility (who does what, workload,  etc), list of deliverables.
- 
+The original runner seeds Python and NumPy’s global generator. The simulator uses its own generator, so agents can play different mine layouts even when the trial logs show the same seed. Timing depends on the machine.
 
+[Benchmark summary](evaluation/summary_benchmarks.csv) · [Per-game logs](evaluation/trial_logs.csv) · [Comparison chart](evaluation/benchmark_comparison.png)
 
-7.	References
-    Will add a few here…
+### Matched Approach A follow-up
 
+Both solver versions played the same two sets of beginner boards, with a center opening on each board. Guesses exclude the opening move.
+
+| Board seeds | Existing solver | With board-wide mine count | Guesses, existing → extension |
+| --- | ---: | ---: | ---: |
+| 10001–10500 | 470/500 (94.0%) | 481/500 (96.2%) | 87 → 56 |
+| 20501–21000 | 461/500 (92.2%) | 489/500 (97.8%) | 93 → 47 |
+| **All 1,000 boards** | **931/1,000 (93.1%)** | **970/1,000 (97.0%)** | **180 → 103** |
+
+The follow-up passes each seed directly to the simulator and reruns the existing solver as its baseline. It compares the two complete solver versions, including how they break ties. The board-wide extension was evaluated on beginner boards.
+
+## Run the project
+
+From the repository root, use Python 3.10 or newer and install the dependencies.
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+Run a quick comparison and the extension’s regression tests.
+
+```sh
+python -m approach_a_heuristic_sm.benchmark --trials 10
+python -m unittest approach_a_heuristic_sm.test_solver
+```
+
+Reproduce the matched follow-up and generate its figure. Use new output filenames for each run.
+
+```sh
+python -m approach_a_heuristic_sm.benchmark --csv sm_paired_trials.csv
+python -m approach_a_heuristic_sm.benchmark --start-seed 20501 --csv sm_paired_holdout.csv
+python -m approach_a_heuristic_sm.visualize_benchmark \
+  sm_paired_trials.csv sm_paired_holdout.csv --output approach_a_paired_results.png
+```
+
+The original team benchmark uses the included Double DQN checkpoints. It rewrites the benchmark CSVs and comparison chart in `evaluation/`.
+
+```sh
+python -m evaluation.generate_benchmark_logs
+```
+
+## Repository guide
+
+| Path | Contents |
+| --- | --- |
+| [`env/`](env/) | Shared simulator and board representation |
+| [`approach_a_heuristic/`](approach_a_heuristic/) | Original logic and constraint solver, plus [a same-board comparison with Double DQN](approach_a_heuristic/side_by_side_a_vs_b.png) |
+| [`approach_a_heuristic_sm/`](approach_a_heuristic_sm/) | Board-wide mine-count extension, tests, matched benchmark, and plotting script |
+| [`approach_b2_double_dqn/`](approach_b2_double_dqn/) | Double DQN v1 training code and checkpoint |
+| [`approach_b_dqn/`](approach_b_dqn/) | Double DQN v2 training code, checkpoint, logs, and [training curves](approach_b_dqn/training_curves.png) |
+| [`evaluation/`](evaluation/) | Original team benchmark runner, results, and charts |
+
+## Team
+
+- **Shrushti Mardikar** · Board-wide mine-count extension, matched evaluation, and visualization
+- **Shawn Fisher** · Shared simulator, original Approach A solver, and Double DQN v1
+- **Guillermo Valencia Cantu** · Double DQN v2, team benchmark results, and visualizations
+
+Project contact is [Guillermo Valencia Cantu](mailto:gzv5071@psu.edu).
